@@ -11,7 +11,7 @@ import urllib.parse
 import urllib.error
 import traceback
 
-BOT_TOKEN = os.getenv("BOT_TOKEN", "8950032855:AAF3puz71ztCKrXMJEdgq8je9K8Cjr7EhOg")
+BOT_TOKEN = os.getenv("BOT_TOKEN", "")  # set in Vercel env vars — never hardcode (public repo!)
 OWNER_ID = int(os.getenv("OWNER_ID", "708122486"))
 CHANNEL_ID = int(os.getenv("CHANNEL_ID", "-1002095605776"))
 CHANNEL_URL = "https://t.me/Serbolin"
@@ -147,6 +147,21 @@ def send_photo_local(chat_id, image_path, caption=None, reply_markup=None):
     if reply_markup:
         fields["reply_markup"] = reply_markup
     return tg_upload("sendPhoto", {"photo": (filename, content, mimetype)}, **fields)
+
+
+def send_document_local(chat_id, guide_filename, caption=None):
+    """Upload a PDF from public/guides/ directly to Telegram (no URL fetch required)."""
+    full_path = os.path.normpath(os.path.join(PUBLIC_DIR, "guides", guide_filename))
+    try:
+        with open(full_path, "rb") as f:
+            content = f.read()
+    except Exception as e:
+        print(f"[guide] cannot read {full_path}: {e}")
+        return None
+    fields = {"chat_id": str(chat_id)}
+    if caption:
+        fields["caption"] = caption
+    return tg_upload("sendDocument", {"document": (guide_filename, content, "application/pdf")}, **fields)
 
 
 def is_subscribed(user_id):
@@ -643,6 +658,7 @@ def send_step(chat_id, step_id):
     uid = chat_id
     s = get_state(uid)
     s["step"] = step_id
+    save_states()  # persist early — before API calls that could time out
 
     if step_id == "diagnostics":
         return send_diagnostics(chat_id)
@@ -693,15 +709,15 @@ def send_extras(chat_id, extras):
             send_text(chat_id, val)
         elif kind == "guide":
             title = GUIDE_FILES.get(val, val)
-            base = get_base_url()
-            if base:
-                url = f"{base}/guides/{val}"
-                result = tg("sendDocument", chat_id=chat_id, document=url, caption=f"🎁 {title}")
+            result = send_document_local(chat_id, val, caption=f"🎁 {title}")
+            if not (result and result.get("ok")):
+                print(f"[guide] local upload failed for {val}: {result}")
+                base = get_base_url()
+                if base:
+                    url = f"{base}/guides/{val}"
+                    result = tg("sendDocument", chat_id=chat_id, document=url, caption=f"🎁 {title}")
                 if not (result and result.get("ok")):
-                    print(f"[guide] sendDocument failed for {url}: {result}")
                     send_text(chat_id, f"🎁 Награда: {title}")
-            else:
-                send_text(chat_id, f"🎁 Награда: {title}")
 
 
 # -------- Diagnostics / offer / contact --------
@@ -735,17 +751,17 @@ def send_missing_guides(chat_id, s):
     send_text(chat_id,
               "🎁 Магистр Serbolin сжалился над странником и решил вручить недостающие свитки.\n"
               "Возьми их с благодарностью — без них пресс не удержать:")
-    base = get_base_url()
     for fn, inv_name in missing:
         title = GUIDE_FILES.get(fn, inv_name)
-        if base:
-            url = f"{base}/guides/{fn}"
-            result = tg("sendDocument", chat_id=chat_id, document=url, caption=f"🎁 {title}")
+        result = send_document_local(chat_id, fn, caption=f"🎁 {title}")
+        if not (result and result.get("ok")):
+            print(f"[guide] local upload failed for {fn}: {result}")
+            base = get_base_url()
+            if base:
+                url = f"{base}/guides/{fn}"
+                result = tg("sendDocument", chat_id=chat_id, document=url, caption=f"🎁 {title}")
             if not (result and result.get("ok")):
-                print(f"[guide] sendDocument failed for {url}: {result}")
                 send_text(chat_id, f"🎁 Награда: {title}")
-        else:
-            send_text(chat_id, f"🎁 Награда: {title}")
         if inv_name not in s["inventory"]:
             s["inventory"].append(inv_name)
 
@@ -989,6 +1005,17 @@ class handler(BaseHTTPRequestHandler):
             host = self.headers.get("host", "")
             base = f"https://{host}" if host else BASE_URL
             webhook_url = f"{base}/webhook"
+            if not BOT_TOKEN:
+                body = json.dumps(
+                    {"error": "BOT_TOKEN is not set. Add it in Vercel → Settings → "
+                              "Environment Variables, then redeploy and open /setup again."},
+                    ensure_ascii=False, indent=2,
+                ).encode("utf-8")
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(body)
+                return
             result = tg("setWebhook", url=webhook_url, drop_pending_updates=True)
             info_resp = tg("getWebhookInfo")
             body = json.dumps(
@@ -1034,8 +1061,10 @@ class handler(BaseHTTPRequestHandler):
         self.end_headers()
         host = self.headers.get("host", "")
         base = f"https://{host}" if host else (BASE_URL or "(unknown)")
+        token_status = "set ✓" if BOT_TOKEN else "MISSING ✗ (add BOT_TOKEN in Vercel env vars)"
         info = (
             f"Saga bot is alive. Base URL: {base}\n"
+            f"BOT_TOKEN: {token_status}\n"
             f"Open {base}/setup to register the Telegram webhook.\n"
             f"Open {base}/debug to diagnose image delivery."
         )
