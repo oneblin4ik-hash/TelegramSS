@@ -11,7 +11,7 @@ import urllib.parse
 import urllib.error
 import traceback
 
-BOT_TOKEN = os.getenv("BOT_TOKEN", "8950032855:AAF3puz71ztCKrXMJEdgq8je9K8Cjr7EhOg")
+BOT_TOKEN = os.getenv("BOT_TOKEN", "")  # set in Vercel env vars — never hardcode (public repo!)
 OWNER_ID = int(os.getenv("OWNER_ID", "708122486"))
 CHANNEL_ID = int(os.getenv("CHANNEL_ID", "-1002095605776"))
 CHANNEL_URL = "https://t.me/Serbolin"
@@ -1005,6 +1005,17 @@ class handler(BaseHTTPRequestHandler):
             host = self.headers.get("host", "")
             base = f"https://{host}" if host else BASE_URL
             webhook_url = f"{base}/webhook"
+            if not BOT_TOKEN:
+                body = json.dumps(
+                    {"error": "BOT_TOKEN is not set. Add it in Vercel → Settings → "
+                              "Environment Variables, then redeploy and open /setup again."},
+                    ensure_ascii=False, indent=2,
+                ).encode("utf-8")
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(body)
+                return
             result = tg("setWebhook", url=webhook_url, drop_pending_updates=True)
             info_resp = tg("getWebhookInfo")
             body = json.dumps(
@@ -1050,8 +1061,10 @@ class handler(BaseHTTPRequestHandler):
         self.end_headers()
         host = self.headers.get("host", "")
         base = f"https://{host}" if host else (BASE_URL or "(unknown)")
+        token_status = "set ✓" if BOT_TOKEN else "MISSING ✗ (add BOT_TOKEN in Vercel env vars)"
         info = (
             f"Saga bot is alive. Base URL: {base}\n"
+            f"BOT_TOKEN: {token_status}\n"
             f"Open {base}/setup to register the Telegram webhook.\n"
             f"Open {base}/debug to diagnose image delivery."
         )
