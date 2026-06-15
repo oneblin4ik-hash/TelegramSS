@@ -1,0 +1,15 @@
+{
+  "functions": {
+    "api/index.py": {
+      "runtime": "@vercel/python@4.3.0",
+      "memory": 256,
+      "maxDuration": 30,
+      "includeFiles": "bot/**"
+    }
+  },
+  "rewrites": [
+    { "source": "/webhook", "destination": "/api/index" },
+    { "source": "/setup", "destination": "/api/index" },
+    { "source": "/", "destination": "/api/index" }
+  ]
+}
